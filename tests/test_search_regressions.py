@@ -107,13 +107,13 @@ class SearchRegressionTests(unittest.TestCase):
 
     def test_tt_replacement_and_mate_normalization(self) -> None:
         move = chess.Move.from_uci("e2e4")
-        agent.store_tt(7, 5, agent.MATE - 8, move, agent.EXACT, 3)
-        agent.store_tt(7, 2, 0, move, agent.UPPERBOUND, 0)
+        agent.store_tt(7, 7, 5, agent.MATE - 8, move, agent.EXACT, 3)
+        agent.store_tt(7, 7, 2, 0, move, agent.UPPERBOUND, 0)
         self.assertEqual(agent.transposition_table[7][1], 5)
         self.assertEqual(agent.transposition_table[7][2], agent.MATE - 5)
         agent.tt_generation += 1
         collision = 7 + agent.TT_SIZE
-        agent.store_tt(collision, 2, 0, move, agent.EXACT, 0)
+        agent.store_tt(7, collision, 2, 0, move, agent.EXACT, 0)
         self.assertEqual(len(agent.transposition_table), 1)
         self.assertEqual(agent.transposition_table[7][0], collision)
 
