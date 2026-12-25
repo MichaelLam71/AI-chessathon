@@ -1,87 +1,109 @@
-# AI Chessathon starter
+<div align="center">
 
-Fork this to build an agent for [AI Chessathon](https://aichessathon.com). It gives you a working
-submission, baselines to beat, and a local harness that speaks the same protocol and enforces the
-same clock as the platform, so you can see whether a change actually helped before you upload it.
+# Chess Engine for AI Chessathon
 
-```
-git clone https://github.com/advitrocks9/aichessathon-starter
-cd aichessathon-starter
-make setup
-make play
-```
+**A chess engine in Python that evaluates positions with a neural network trained on 50 million positions**
 
-That plays your agent against a baseline over a full 120 s + 0.5 s game and prints the result.
-When you like it, `make zip` and drop `submission.zip` on your dashboard.
+</div>
 
-## Writing an agent
+Built in about a week by a team of two for [AI Chessathon](https://aichessathon.com), a chess engine competition. Our engine got a position and the time left on its clock, and had to return a move, with a 50 MB limit on the submission.
 
-`agent.py` is the whole submission. One function:
+## Results
 
-```python
-def get_move(fen: str, time_left_ms: int) -> str:
-    return "e2e4"
-```
+Games against the two strongest practice bots that came with the competition starter:
 
-The fork ships a legal random-mover, so the loop works before you write anything. Replace the body.
+| Opponent | Won | Drawn | Lost |
+|---|:---:|:---:|:---:|
+| `minimax` (searches 2 plies ahead) | **20** | 0 | 0 |
+| `numba` (the same, but faster) | **19** | 1 | 0 |
 
-```
-make play                                          # one game, real time control
-make arena                                         # 20 fast games, prints a score
-make play FEN="<fen>"                              # start from a given position
-uv run python -m harness.play --black baselines/minimax --pgn game.pgn
-uv run python -m harness.arena --opponent ../my-old-version --games 200
-```
+<sub>10 seconds per side plus 0.1 seconds per move. 10 openings, each played once as white and once as black.</sub>
 
-Anything your agent writes to stdout or stderr shows up under the result, so `print` debugging
-works. The platform discards it during rated games and shows it in your validation log.
+**Does the neural network help?** We tested it on 400 positions, using Stockfish to judge each move:
 
-## The ladder
+| | Hand-written evaluation | Neural network |
+|---|:---:|:---:|
+| Picked Stockfish's best move | 34.8% | **39.0%** |
+| Picked one of its top three | 58.5% | **63.2%** |
+| Average depth searched | 4.4 | **4.9** |
 
-Measured with `harness/arena.py`. Beating greedy is a search. Beating minimax is a search plus an
-evaluation worth searching with.
+The neural network did better on every measure here, but 400 positions isn't enough to be certain: the gap in best moves is just inside the range that chance could explain (95% confidence interval: -1 to +10 percentage points).
 
-| Matchup | Games | Time control | Score |
-|---|---|---|---|
-| random vs greedy | 20 | 10 s + 0.1 s | 10.0% (+1 =2 -17) |
-| greedy vs minimax | 6 | 120 s + 0.5 s | 0.0% (+0 =0 -6) |
-| numba vs minimax | 6 | 10 s + 0.5 s | 66.7% (+2 =4 -0) |
+**More data helped.** Going from 5 million to 50 million training positions cut the average loss per move from 85 to 75 centipawns (a pawn is worth 100). That gap is only just statistically significant.
 
-- `baselines/random` plays a uniformly random legal move. It is what `agent.py` starts as.
-- `baselines/greedy` searches one ply on material.
-- `baselines/minimax` searches two plies on material and mobility, with no time management.
-- `baselines/numba` is `minimax` with the evaluation jitted. It is barely stronger, which is
-  the point: jitting a shallow search buys headroom, not depth. Read it for the warm-up call
-  at the bottom, which is how you keep compilation off your clock.
+## How it works
 
-## What's here
-
-```
-agent.py             your submission
-baselines/           random, greedy, minimax, numba; each is a directory with an agent.py
-harness/runner.py    the process the platform runs your agent in
-harness/referee.py   the clock, legality, draw and adjudication rules
-harness/rules.py     the event constants the harness enforces
-harness/sandbox.py   the one process, spoken to as the platform speaks to a container
-harness/play.py      one game between two agent directories
-harness/arena.py     many games, with a score
-harness/package.py   builds submission.zip with agent.py at the root
-docs/IDEAS.md        where the strength actually comes from
+```mermaid
+flowchart LR
+    A["<b>Position</b>"] --> B["<b>Search</b><br/>looks ahead through<br/>possible moves"] --> C["<b>Neural network</b><br/>scores the positions<br/>it reaches"] --> D["<b>Best move</b>"]
 ```
 
-Local games start from the normal position unless you pass `--fen`. Rated games start from
-curated neutral positions.
+- **Search.** The engine looks a few moves ahead with alpha-beta search, which skips moves that can't change the result. It searches one level deeper at a time until its time runs out.
+- **Evaluation.** A small neural network (NNUE) scores each position. One move only changes a few pieces, so the network updates its last answer instead of starting again. That makes it fast enough to use thousands of times per move.
 
-The harness is here so your games are honest, not so you can pre-validate an upload. Acceptance
-happens on the platform, and the validation log on your dashboard is the authority on it.
+<details>
+<summary><b>Search techniques</b></summary>
 
-## NNUE training
+- Iterative deepening with aspiration windows
+- Principal variation search
+- Transposition table, which remembers positions already searched
+- Quiescence search, which keeps going until captures are resolved
+- Null-move pruning, reverse futility pruning and late move reductions
+- Move ordering with killer moves, counter moves and history scores
 
-The reproducible public-data training pipeline and fresh-machine instructions are in
-[`NNUE_TRAINING_HANDOFF.md`](NNUE_TRAINING_HANDOFF.md). Training and data-preparation dependencies
-are kept out of the submitted agent runtime.
+</details>
 
-## The rules
+<details>
+<summary><b>Neural network and training</b></summary>
 
-[aichessathon.com/docs](https://aichessathon.com/docs) is canonical and changes. Read it before
-you upload.
+- **Input:** 768 features (piece type, colour and square), seen from both players' sides
+- **Architecture:** 768 -> 256 for each side, joined to 512 -> 32 -> 1, with clipped ReLU
+- **Target:** Stockfish's score in centipawns, clipped at ±1500, with Huber loss
+- **Data:** 50 million positions chosen from the public [Lichess/fishnet-evals](https://huggingface.co/datasets/Lichess/fishnet-evals) dataset, balanced by game phase and score
+- **Running it:** the trained weights are converted to NumPy, so the engine doesn't need PyTorch to play
+
+We also tried features based on the king's position, which did worse, and training on win probability, which squashed the difference between good and winning positions.
+
+Full training steps are in [`NNUE_TRAINING_HANDOFF.md`](NNUE_TRAINING_HANDOFF.md).
+
+</details>
+
+<details>
+<summary><b>How we tested it</b></summary>
+
+- 400 fixed positions from openings, middlegames, endgames and tactics, with Stockfish scores for every legal move
+- One second per move, with both versions using the same search
+- Confidence intervals from resampling the games the positions came from
+
+Full reports are in [`benchmarks/results`](benchmarks/results). They measure move quality on fixed positions, not playing strength.
+
+</details>
+
+## Who did what
+
+- **[Michael Lam](https://github.com/MichaelLam71):** the first alpha-beta engine, the first version of the neural network pipeline (generating data, training, and the fast updating evaluation), speed improvements, and the 50 million position training run
+- **[Mohil Garg](https://github.com/MohilGarg):** the advanced search techniques, the public dataset pipeline, the 400-position benchmark, and the regression tests
+
+## Try it
+
+You need Python 3.12 or newer and [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/MichaelLam71/AI-chessathon.git
+cd AI-chessathon
+uv sync
+uv run python -m harness.play --black baselines/minimax            # one game
+uv run python -m harness.arena --opponent baselines/minimax        # 20 fast games
+```
+
+| File | What it does |
+|---|---|
+| `agent.py` | the engine: search and time management |
+| `nnue_eval.py` | the neural network evaluation |
+| `train_nnue.py` | trains the network |
+| `prepare_public_nnue.py` | builds the training data |
+| `tools/` | benchmarks and comparisons |
+
+## Credits
+
+Built on the [AI Chessathon starter](https://github.com/advitrocks9/aichessathon-starter) by Advit Arora (MIT licence), which provides the `harness/`, the `baselines/` and the submission format.
